@@ -60,6 +60,7 @@ Copy `.env.example` to `.env` (gitignored, never committed) and fill in real val
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka (outbox events such as `user.registered`) |
 | `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PHONE`, `SEED_ADMIN_PASSWORD` | the super-admin created on first start |
 | `ACTIVATION_BASE_URL` | base of the activation link in emails. Default `http://localhost:8081/api/v1/auth/activate-account`. Set it to the **gateway**, `http://localhost:8080/api/v1/auth/activate-account`, so users open the page through the single entry point (the page's form posts back to the same path) |
+| `AUTH_GRPC_BIND_ADDRESS` | address the gRPC server (9095) listens on; default `127.0.0.1`, this machine only. The calls carry no login: never publish the port |
 
 ## Postman
 
