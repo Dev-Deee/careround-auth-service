@@ -59,7 +59,8 @@ public class AuthController {
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
                 "message", "Account created. Activation email sent.",
                 "status", "PENDING_VERIFICATION",
-                "publicId", created.getPublicId().toString()
+                "publicId", created.getPublicId().toString(),
+                "userId", created.getId().toString()
         ));
     }
 

@@ -31,7 +31,7 @@ notification-service), DB `careround_auth_db`, Redis for activation tokens.
 `q` matches part of the email (case-insensitive) or the start of the phone number. Newest `createdAt` first;
 `page` 0-based, `size` 20 (max 100); `{items, page, size, total}`. Items: `id` (internal user id = JWT `sub`, the
 id other services store for staff), `publicId`, `email`, `phoneNumber`, `role`, `grade`, `status`,
-`assignedWardId`, `permissions`, `createdAt`. Names are not here; they live in user-service
+`assignedWardId`, `permissions`, `createdAt`, `userId` (same as `id`). Names are not here; they live in user-service
 (`GET /api/v1/users/directory?ids=`).
 
 PRD `GET /admin/staff` → built `GET /api/v1/auth/admin/users` (account side) + user-service directory (names).
@@ -56,6 +56,7 @@ Copy `.env.example` to `.env` (gitignored, never committed) and fill in real val
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka (outbox events such as `user.registered`) |
 | `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PHONE`, `SEED_ADMIN_PASSWORD` | the super-admin created on first start |
 | `ACTIVATION_BASE_URL` | base of the activation link in emails. Default `http://localhost:8081/api/v1/auth/activate-account`. Set it to the **gateway**, `http://localhost:8080/api/v1/auth/activate-account`, so users open the page through the single entry point (the page's form posts back to the same path) |
+| `AUTH_GRPC_BIND_ADDRESS` | address the gRPC server (9095) listens on; default `127.0.0.1`, this machine only. The calls carry no login: never publish the port |
 
 ## Postman
 

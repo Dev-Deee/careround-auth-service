@@ -46,7 +46,7 @@ public class AdminUserQueryService {
                 Sort.by(Sort.Order.desc("createdAt"), Sort.Order.asc("id")));
         return PageResponse.of(authUserRepository.findAll(spec, pageable), u -> new AdminUserResponse(
                 u.getId(), u.getPublicId(), u.getEmail(), u.getPhoneNumber(), u.getRole(), u.getGrade(), u.getStatus(),
-                u.getAssignedWardId(), Set.copyOf(u.getPermissions()), u.getCreatedAt()));
+                u.getAssignedWardId(), Set.copyOf(u.getPermissions()), u.getCreatedAt(), u.getId()));
     }
 
     private static String escape(String s) {

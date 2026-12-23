@@ -20,5 +20,6 @@ public record AdminUserResponse(
         UserStatus status,
         UUID assignedWardId,
         Set<AdminPermission> permissions,
-        Instant createdAt
+        Instant createdAt,
+        UUID userId // same value as id, under the name every staff response uses
 ) {}
