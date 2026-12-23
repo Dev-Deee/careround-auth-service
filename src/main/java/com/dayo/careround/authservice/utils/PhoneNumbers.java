@@ -37,4 +37,15 @@ public final class PhoneNumbers {
         String prefix = "+" + defaultCountryCode;
         return e164.startsWith(prefix) ? List.of(e164, "0" + e164.substring(prefix.length()), e164.substring(1)) : List.of(e164);
     }
+
+    /** The start of a number as typed in a search, in every form it may be stored; anything else only as typed. */
+    public static List<String> startsOf(String typed, String defaultCountryCode) {
+        for (String prefix : List.of("+" + defaultCountryCode, defaultCountryCode, "0")) {
+            if (typed.startsWith(prefix) && typed.substring(prefix.length()).matches("[0-9]*")) {
+                String rest = typed.substring(prefix.length());
+                return List.of("+" + defaultCountryCode + rest, "0" + rest, defaultCountryCode + rest);
+            }
+        }
+        return List.of(typed);
+    }
 }

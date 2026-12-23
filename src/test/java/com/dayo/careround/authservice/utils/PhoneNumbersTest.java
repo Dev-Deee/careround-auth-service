@@ -23,4 +23,12 @@ class PhoneNumbersTest {
         assertThatThrownBy(() -> PhoneNumbers.toE164(in, "234")).isInstanceOf(InvalidPhoneNumberException.class)
                 .hasMessage("phone: must be a valid number, e.g. 08031234567 or +2348031234567");
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0803", "+234803", "234803"})
+    void aSearchFindsEveryStoredForm(String typed) {
+        assertThat(PhoneNumbers.startsOf(typed, "234")).containsExactlyInAnyOrder("+234803", "0803", "234803");
+        assertThat(PhoneNumbers.startsOf("0803a", "234")).containsExactly("0803a");
+        assertThat(PhoneNumbers.startsOf("+44", "234")).containsExactly("+44");
+    }
 }
