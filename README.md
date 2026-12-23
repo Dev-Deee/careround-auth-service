@@ -34,6 +34,10 @@ id other services store for staff), `publicId`, `email`, `phoneNumber`, `role`, 
 `assignedWardId`, `permissions`, `createdAt`, `userId` (same as `id`). Names are not here; they live in user-service
 (`GET /api/v1/users/directory?ids=`).
 
+Phone numbers are stored as E.164 (`0803…`, `234803…` and `+234 803 …` all become `+234803…`; what cannot be a number is a
+400). The country code is `app.phone.default-country-code`. Login, the duplicate check and `q` find a number however it was
+stored before.
+
 PRD `GET /admin/staff` → built `GET /api/v1/auth/admin/users` (account side) + user-service directory (names).
 
 ## Errors

@@ -45,6 +45,9 @@ class StaffPhoneTest {
         when(users.existsByPhoneNumber("08031234567")).thenReturn(true); // stored before E.164
         assertThatThrownBy(() -> register("+234 803 123 4567")).isInstanceOf(UserAlreadyExistsException.class);
         when(users.existsByPhoneNumber("08031234567")).thenReturn(false);
+        when(users.existsByPhoneNumber("2348031234567")).thenReturn(true);
+        assertThatThrownBy(() -> register("08031234567")).isInstanceOf(UserAlreadyExistsException.class);
+        when(users.existsByPhoneNumber("2348031234567")).thenReturn(false);
         when(users.existsByPhoneNumber("+2348031234567")).thenReturn(true);
         assertThatThrownBy(() -> register("0803-123-4567")).isInstanceOf(UserAlreadyExistsException.class);
         assertThatThrownBy(() -> register("12345")).isInstanceOf(InvalidPhoneNumberException.class);
@@ -57,7 +60,8 @@ class StaffPhoneTest {
         user.setStatus(UserStatus.ACTIVE);
         when(users.findByEmailOrPhoneNumber(any(), any())).thenReturn(Optional.empty());
         when(users.findByPhoneNumber(any())).thenReturn(Optional.empty());
-        for (String[] c : new String[][]{{"08031234567", "+2348031234567"}, {"+2348031234567", "08031234567"}}) {
+        for (String[] c : new String[][]{{"08031234567", "+2348031234567"}, {"+2348031234567", "08031234567"},
+                {"0803 123 4567", "2348031234567"}, {"2348031234567", "+2348031234567"}}) {
             reset(passwords);
             when(users.findByPhoneNumber(c[1])).thenReturn(Optional.of(user));
             assertThatThrownBy(() -> service.login(new LoginRequest(c[0], "x"))).isInstanceOf(InvalidCredentialsException.class);

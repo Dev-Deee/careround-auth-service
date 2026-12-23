@@ -99,9 +99,8 @@ public class AuthService {
         } catch (InvalidPhoneNumberException e) {
             return Optional.empty(); // an email, or nothing we know: invalid credentials
         }
-        Optional<AuthUser> user = authUserRepository.findByPhoneNumber(phone);
-        String national = PhoneNumbers.national(phone, defaultCountryCode);
-        return user.isPresent() || national == null ? user : authUserRepository.findByPhoneNumber(national);
+        return PhoneNumbers.storedForms(phone, defaultCountryCode).stream()
+                .map(authUserRepository::findByPhoneNumber).flatMap(Optional::stream).findFirst();
     }
 
     // ---------------------------------------------------------------
@@ -129,11 +128,10 @@ public class AuthService {
         if (authUserRepository.existsByEmail(request.email())) {
             throw new UserAlreadyExistsException("Email already registered");
         }
-        // Stored as E.164. A number registered before that, in the national form, is still the same number.
+        // Stored as E.164. A number registered before that in another form is still the same number.
         String phone = PhoneNumbers.toE164(request.phoneNumber(), defaultCountryCode);
-        String national = PhoneNumbers.national(phone, defaultCountryCode);
-        if (authUserRepository.existsByPhoneNumber(phone) || authUserRepository.existsByPhoneNumber(request.phoneNumber())
-                || (national != null && authUserRepository.existsByPhoneNumber(national))) {
+        if (authUserRepository.existsByPhoneNumber(request.phoneNumber())
+                || PhoneNumbers.storedForms(phone, defaultCountryCode).stream().anyMatch(authUserRepository::existsByPhoneNumber)) {
             throw new UserAlreadyExistsException("Phone number already registered");
         }
         GradeValidator.validate(request.role(), request.grade());
