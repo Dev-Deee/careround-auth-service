@@ -1,5 +1,6 @@
 package com.dayo.careround.authservice.services;
 
+import org.springframework.beans.factory.annotation.Value;
 import com.dayo.careround.authservice.data.models.AuthUser;
 import com.dayo.careround.authservice.data.models.enums.UserRole;
 import com.dayo.careround.authservice.data.models.enums.UserStatus;
@@ -27,18 +28,24 @@ public class AdminUserQueryService {
 
     private final AuthUserRepository authUserRepository;
 
+    @Value("${app.phone.default-country-code:234}")
+    private String defaultCountryCode = "234";
+
     // Accounts filtered by role/status; q matches part of the email (case-insensitive) or the start of the phone
     // number. Newest first.
     @Transactional(readOnly = true)
     public PageResponse<AdminUserResponse> list(UserRole role, UserStatus status, String q, Integer page, Integer size) {
         String term = q == null || q.isBlank() ? null : escape(q.trim().toLowerCase());
+        // "0803" also finds numbers stored as "+234803...".
+        String internationalStart = term != null && term.startsWith("0") ? "+" + defaultCountryCode + term.substring(1) : term;
         Specification<AuthUser> spec = (root, query, cb) -> {
             List<Predicate> p = new ArrayList<>();
             if (role != null) p.add(cb.equal(root.get("role"), role));
             if (status != null) p.add(cb.equal(root.get("status"), status));
             if (term != null) p.add(cb.or(
                     cb.like(cb.lower(root.get("email")), "%" + term + "%", '\\'),
-                    cb.like(root.get("phoneNumber"), term + "%", '\\')));
+                    cb.like(root.get("phoneNumber"), term + "%", '\\'),
+                    cb.like(root.get("phoneNumber"), internationalStart + "%", '\\')));
             return cb.and(p.toArray(Predicate[]::new));
         };
         var pageable = PageRequest.of(page == null ? 0 : Math.max(page, 0),

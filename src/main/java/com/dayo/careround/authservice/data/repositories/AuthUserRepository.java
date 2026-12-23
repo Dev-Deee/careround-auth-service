@@ -15,6 +15,8 @@ public interface AuthUserRepository extends JpaRepository<AuthUser, UUID>, JpaSp
     Optional<AuthUser> findByEmail(String email);
     Optional<AuthUser> findByPublicId(UUID publicId);
     boolean existsByEmail(String email);
+    Optional<AuthUser> findByPhoneNumber(String phoneNumber);
+
     boolean existsByPhoneNumber(String phoneNumber);
     boolean existsByRole(UserRole role);
     List<AuthUser> findByRoleIn(Collection<UserRole> roles);
