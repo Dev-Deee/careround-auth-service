@@ -58,6 +58,7 @@ Copy `.env.example` to `.env` (gitignored, never committed) and fill in real val
 | `DB_USERNAME`, `DB_PASSWORD` | Postgres credentials |
 | `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY` | RSA key pair (PEM; `\|` may stand for newlines) used to sign/verify tokens |
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka (outbox events such as `user.registered`) |
+| `NOTIFICATION_GRPC_KEY` | Proves that notification-service is calling (activation links, one-time codes, family contacts). Random, 32+ characters, the same in auth-, patient- and notification-service; the service does not start without it. When upgrading, start notification-service first: calls without the key are refused and those activation links have to be issued again |
 | `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PHONE`, `SEED_ADMIN_PASSWORD` | the super-admin created on first start |
 | `ACTIVATION_BASE_URL` | base of the activation link in emails. Default `http://localhost:8081/api/v1/auth/activate-account`. Set it to the **gateway**, `http://localhost:8080/api/v1/auth/activate-account`, so users open the page through the single entry point (the page's form posts back to the same path) |
 | `AUTH_GRPC_BIND_ADDRESS` | address the gRPC server (9095) listens on; default `127.0.0.1`, this machine only. The calls carry no login: never publish the port |
@@ -69,5 +70,14 @@ Copy `.env.example` to `.env` (gitignored, never committed) and fill in real val
 ## Run
 
 ```bash
-./mvnw clean package -DskipTests && java -jar target/careround-auth-service-0.0.1-SNAPSHOT.jar
+./mvnw clean package -DskipTests && java -XX:+ExitOnOutOfMemoryError -jar target/careround-auth-service-0.0.1-SNAPSHOT.jar
 ```
+
+The whole system in containers: `careround-api-gateway/infra/up.sh`. After an `OutOfMemoryError` the service exits; its container is then started again.
+
+**Database schema.** Flyway owns it (`src/main/resources/db/migration`); Hibernate only checks that it fits and the service does not start if it does not.
+Change it with a new `V<n>__<what>.sql`, never by editing one that has run. A database from before Flyway is taken over as version 1 at the first start. Missing columns are no longer added by themselves: first run the last
+version without Flyway once (`git log` before phase 12), with the manual SQL this README names, then this one.
+If the service runs as a user who may not alter tables, set `DB_MIGRATION_USERNAME` and `DB_MIGRATION_PASSWORD` to the owner. Before the first start on an
+empty database the owner has to run `ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO <service user>`.
+
