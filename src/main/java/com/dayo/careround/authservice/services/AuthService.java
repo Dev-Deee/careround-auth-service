@@ -1,5 +1,8 @@
 package com.dayo.careround.authservice.services;
 
+import com.dayo.careround.authservice.utils.PhoneNumbers;
+import org.springframework.beans.factory.annotation.Value;
+import java.util.Optional;
 import com.dayo.careround.authservice.config.JwtProperties;
 import com.dayo.careround.authservice.data.models.AuthUser;
 import com.dayo.careround.authservice.data.models.OutboxEvent;
@@ -53,6 +56,9 @@ public class AuthService {
     private final WardVerificationClient wardVerificationClient;
     private final ObjectMapper objectMapper;
 
+    @Value("${app.phone.default-country-code:234}")
+    private String defaultCountryCode = "234";
+
 
     // ---------------------------------------------------------------
     // LOGIN
@@ -61,6 +67,7 @@ public class AuthService {
     public AuthResponse login(LoginRequest request) {
         AuthUser user = authUserRepository
                 .findByEmailOrPhoneNumber(request.identifier(), request.identifier())
+                .or(() -> findByOtherPhoneForm(request.identifier()))
                 .orElseThrow(InvalidCredentialsException::new);
 
         if (user.getStatus() != UserStatus.ACTIVE) {
@@ -82,6 +89,18 @@ public class AuthService {
         refreshTokenRepository.save(refreshToken);
 
         return AuthMapper.toAuthResponse(accessToken, rawRefreshToken, jwtProperties.getAccessTokenExpiryMs());
+    }
+
+    // "0803 ..." and "+234803 ..." log in to the same account, however the number was stored.
+    private Optional<AuthUser> findByOtherPhoneForm(String identifier) {
+        String phone;
+        try {
+            phone = PhoneNumbers.toE164(identifier, defaultCountryCode);
+        } catch (InvalidPhoneNumberException e) {
+            return Optional.empty(); // an email, or nothing we know: invalid credentials
+        }
+        return PhoneNumbers.storedForms(phone, defaultCountryCode).stream()
+                .map(authUserRepository::findByPhoneNumber).flatMap(Optional::stream).findFirst();
     }
 
     // ---------------------------------------------------------------
@@ -109,7 +128,10 @@ public class AuthService {
         if (authUserRepository.existsByEmail(request.email())) {
             throw new UserAlreadyExistsException("Email already registered");
         }
-        if (authUserRepository.existsByPhoneNumber(request.phoneNumber())) {
+        // Stored as E.164. A number registered before that in another form is still the same number.
+        String phone = PhoneNumbers.toE164(request.phoneNumber(), defaultCountryCode);
+        if (authUserRepository.existsByPhoneNumber(request.phoneNumber())
+                || PhoneNumbers.storedForms(phone, defaultCountryCode).stream().anyMatch(authUserRepository::existsByPhoneNumber)) {
             throw new UserAlreadyExistsException("Phone number already registered");
         }
         GradeValidator.validate(request.role(), request.grade());
@@ -129,6 +151,7 @@ public class AuthService {
         }
 
         AuthUser newUser = AuthMapper.toAuthUser(request);
+        newUser.setPhoneNumber(phone);
         authUserRepository.save(newUser);
         issueRegistrationVerification(newUser, request);
         return newUser;
