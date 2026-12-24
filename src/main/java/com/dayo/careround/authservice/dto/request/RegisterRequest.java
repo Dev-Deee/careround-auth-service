@@ -21,4 +21,8 @@ public record RegisterRequest(
         String licenseNumber,
 
         Set<AdminPermission> permissions
-) {}
+) {
+    public RegisterRequest {
+        if (permissions == null) permissions = Set.of(); // left out: an account without any
+    }
+}
