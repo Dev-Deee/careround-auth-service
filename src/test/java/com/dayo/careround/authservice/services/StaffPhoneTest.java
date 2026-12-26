@@ -36,6 +36,7 @@ class StaffPhoneTest {
 
     private void register(String phone) {
         AuthUser admin = new AuthUser();
+        admin.setStatus(UserStatus.ACTIVE);
         admin.setPermissions(Set.of(AdminPermission.CREATE_USER));
         service.register(new RegisterRequest("A", "B", "a@host.test", phone, UserRole.NURSE, "STAFF_NURSE", null, null, "LIC", Set.of()), admin);
     }

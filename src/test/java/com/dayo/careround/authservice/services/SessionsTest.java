@@ -13,6 +13,7 @@ import com.dayo.careround.authservice.data.models.enums.AdminPermission;
 import com.dayo.careround.authservice.data.models.enums.VerificationTokenPurpose;
 import com.dayo.careround.authservice.dto.request.ChangePasswordRequest;
 import com.dayo.careround.authservice.dto.request.RefreshRequest;
+import com.dayo.careround.authservice.dto.request.RegisterRequest;
 import com.dayo.careround.authservice.dto.request.UnlockRequest;
 import com.dayo.careround.authservice.exception.*;
 import com.dayo.careround.authservice.grpc.LicenseVerificationClient;
@@ -209,6 +210,24 @@ class SessionsTest {
         administrator.setStatus(UserStatus.INACTIVE); // switched off themselves a moment ago, with a token that still looks good
         assertThatThrownBy(() -> accounts.switchOff(chief.getId(), admin)).isInstanceOf(AccessDeniedException.class);
         verify(duty, never()).endDuty(any(), any(), anyBoolean());
+    }
+
+    @Test
+    void anAdministratorWhoWasSwitchedOffCreatesNobody() {
+        administrator.setPermissions(Set.of(AdminPermission.values()));
+        var request = new RegisterRequest("A", "B", "new@host.test", "08031234567", UserRole.ADMIN, null, null, null, null, Set.of(AdminPermission.CREATE_USER));
+        when(users.save(any())).thenAnswer(i -> {
+            i.<AuthUser>getArgument(0).setId(UUID.randomUUID()); // as the database does
+            return i.getArgument(0);
+        });
+        auth.register(request, administrator);
+        AuthUser seenBefore = new AuthUser(); // read a moment before the switch-off
+        seenBefore.setId(admin);
+        seenBefore.setStatus(UserStatus.ACTIVE);
+        seenBefore.setPermissions(Set.of(AdminPermission.values()));
+        administrator.setStatus(UserStatus.INACTIVE);
+        assertThatThrownBy(() -> auth.register(request, seenBefore)).isInstanceOf(AccountNotActiveException.class);
+        verify(users, times(1)).save(any());
     }
 
     @Test

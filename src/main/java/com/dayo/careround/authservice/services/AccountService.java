@@ -69,7 +69,8 @@ public class AccountService {
                 users.save(locked);
             });
             tellTheGateway(userId);
-            throw new StillInChargeException(charge);
+            throw new StillInChargeException("This nurse was put in charge of a ward just now, so the account stays on. They must log in "
+                    + "and clock in again. Give charge to someone else first", charge);
         }
         // No audit table exists in auth-service; this line is the record, next to ward-service's ACCOUNT_SWITCHED_OFF.
         log.info("AUDIT account switched off: userId={} by={} sessionsEnded={}", userId, adminId, ended);

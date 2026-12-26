@@ -122,23 +122,8 @@ public class AuthService {
     // REGISTER (admin-only)
     // ---------------------------------------------------------------
 
-    @Transactional
     public AuthUser register(RegisterRequest request, AuthUser creator) {
-
-        if (request.role() == UserRole.ADMIN) {
-            if (!creator.getPermissions().contains(AdminPermission.GRANT_PERMISSIONS)) {
-                throw new InsufficientPermissionException(
-                        "Only admins with GRANT_PERMISSIONS can create other admins");
-            }
-            if (!creator.getPermissions().containsAll(request.permissions())) {
-                throw new PrivilegeEscalationException("Cannot grant permissions you do not hold");
-            }
-        } else {
-            if (!creator.getPermissions().contains(AdminPermission.CREATE_USER)) {
-                throw new InsufficientPermissionException(
-                        "You do not have permission to create staff accounts");
-            }
-        }
+        requireMayCreate(creator, request);
 
         if (authUserRepository.existsByEmail(request.email())) {
             throw new UserAlreadyExistsException("Email already registered");
@@ -165,11 +150,29 @@ public class AuthService {
             throw new WardNotFoundException("No ward with that id");
         }
 
-        AuthUser newUser = AuthMapper.toAuthUser(request);
-        newUser.setPhoneNumber(phone);
-        authUserRepository.save(newUser);
-        issueRegistrationVerification(newUser, request);
-        return newUser;
+        return transaction.execute(tx -> {
+            // Locked and read again: a token goes on for a while after its account was switched off, an account made with it would stay.
+            requireMayCreate(authUserRepository.findForUpdateById(creator.getId()).orElseThrow(InvalidCredentialsException::new), request);
+            AuthUser newUser = AuthMapper.toAuthUser(request);
+            newUser.setPhoneNumber(phone);
+            authUserRepository.save(newUser);
+            issueRegistrationVerification(newUser, request);
+            return newUser;
+        });
+    }
+
+    private static void requireMayCreate(AuthUser creator, RegisterRequest request) {
+        if (creator.getStatus() != UserStatus.ACTIVE) throw new AccountNotActiveException();
+        if (request.role() == UserRole.ADMIN) {
+            if (!creator.getPermissions().contains(AdminPermission.GRANT_PERMISSIONS)) {
+                throw new InsufficientPermissionException("Only admins with GRANT_PERMISSIONS can create other admins");
+            }
+            if (!creator.getPermissions().containsAll(request.permissions())) {
+                throw new PrivilegeEscalationException("Cannot grant permissions you do not hold");
+            }
+        } else if (!creator.getPermissions().contains(AdminPermission.CREATE_USER)) {
+            throw new InsufficientPermissionException("You do not have permission to create staff accounts");
+        }
     }
 
     // ---------------------------------------------------------------
@@ -347,8 +350,8 @@ public class AuthService {
             authUserRepository.save(locked);
             refreshTokenRepository.deleteAllByUserId(userId);
             verificationTokenRepository.invalidateAllForUserAndPurpose(userId, VerificationTokenPurpose.ACCOUNT_ACTIVATION);
+            sessionEnd.refuseIssuedUntilNow(userId); // under the lock: it must not overwrite a switch-off that comes right after
         });
-        sessionEnd.refuseIssuedUntilNow(userId);
     }
 
     // ---------------------------------------------------------------

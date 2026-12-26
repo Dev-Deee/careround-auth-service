@@ -11,7 +11,11 @@ public class StillInChargeException extends RuntimeException {
     private final List<UUID> wardIds;
 
     public StillInChargeException(List<UUID> wardIds) {
-        super("This nurse is in charge of a ward. Give charge to someone else first");
+        this("This nurse is in charge of a ward. Give charge to someone else first", wardIds);
+    }
+
+    public StillInChargeException(String message, List<UUID> wardIds) {
+        super(message);
         this.wardIds = wardIds;
     }
 }

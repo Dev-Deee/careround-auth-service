@@ -16,6 +16,7 @@ import com.dayo.careround.authservice.exception.InvalidVerificationTokenExceptio
 import com.dayo.careround.authservice.exception.TokenException;
 import com.dayo.careround.authservice.services.AuthService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -31,6 +32,7 @@ import static org.assertj.core.api.Assertions.*;
 
 /** The real database, two transactions at a time: nobody keeps or regains access they should have lost. */
 @SpringBootTest
+@EnabledIfEnvironmentVariable(named = "CI", matches = "true") // migrates and writes rows: only where the database is thrown away
 class AuthServiceApplicationTests {
 
     @Autowired private AuthService auth;
