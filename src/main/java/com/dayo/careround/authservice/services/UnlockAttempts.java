@@ -23,8 +23,8 @@ public class UnlockAttempts {
 
     private final StringRedisTemplate redis;
 
-    @Value("${app.unlock.wrong-passwords:10}")
-    private int limit = 10;
+    @Value("${app.unlock.wrong-passwords:30}")
+    private int limit = 30;
 
     /** Counted before the password is looked at, so that guesses made at the same time count too. */
     public void before(UUID userId) {

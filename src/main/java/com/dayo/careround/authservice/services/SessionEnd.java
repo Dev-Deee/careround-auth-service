@@ -33,9 +33,9 @@ public class SessionEnd {
         return set(userId, String.valueOf(Instant.now().getEpochSecond()));
     }
 
-    /** The account works again. */
-    public void allowNew(UUID userId) {
-        set(userId, String.valueOf(Instant.now().getEpochSecond()));
+    /** The account works again. False: it stays refused, for 30 minutes at most, unless this is repeated. */
+    public boolean allowNew(UUID userId) {
+        return set(userId, String.valueOf(Instant.now().getEpochSecond()));
     }
 
     private boolean set(UUID userId, String value) {

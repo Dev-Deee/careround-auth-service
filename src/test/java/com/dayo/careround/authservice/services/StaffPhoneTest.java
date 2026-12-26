@@ -32,7 +32,7 @@ class StaffPhoneTest {
     private final BCryptPasswordEncoder passwords = mock(BCryptPasswordEncoder.class);
     private final AuthService service = new AuthService(mock(JwtService.class), users, mock(RefreshTokenRepository.class),
             mock(VerificationTokenRepository.class), mock(OutboxEventRepository.class), mock(JwtProperties.class), passwords,
-            mock(StringRedisTemplate.class), mock(LicenseVerificationClient.class), mock(WardVerificationClient.class), new ObjectMapper(), mock(UnlockAttempts.class), mock(SessionEnd.class));
+            mock(StringRedisTemplate.class), mock(LicenseVerificationClient.class), mock(WardVerificationClient.class), new ObjectMapper(), mock(UnlockAttempts.class), mock(SessionEnd.class), null);
 
     private void register(String phone) {
         AuthUser admin = new AuthUser();

@@ -21,11 +21,11 @@ public class StaffDutyClient {
     @Value("${app.grpc.deadline-ms:5000}")
     private long deadlineMs;
 
-    /** Clocks the person out. Not empty: nothing was changed, because they are in charge of these wards. */
-    public List<UUID> endDuty(UUID staffId, UUID adminId) {
+    /** Clocks the person out. Not empty: nothing was changed, because they are in charge of these wards. again: asked a second time. */
+    public List<UUID> endDuty(UUID staffId, UUID adminId, boolean again) {
         try {
             return dutyStub.withDeadlineAfter(deadlineMs, TimeUnit.MILLISECONDS)
-                    .endDuty(EndDutyRequest.newBuilder().setStaffId(staffId.toString()).setAdminId(adminId.toString()).build())
+                    .endDuty(EndDutyRequest.newBuilder().setStaffId(staffId.toString()).setAdminId(adminId.toString()).setAgain(again).build())
                     .getChargeWardIdsList().stream().map(UUID::fromString).toList();
         } catch (StatusRuntimeException e) {
             throw new DownstreamServiceUnavailableException("Could not check whether this person is in charge of a ward (ward-service: "

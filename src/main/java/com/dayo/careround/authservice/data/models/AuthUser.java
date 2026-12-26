@@ -3,6 +3,7 @@ package com.dayo.careround.authservice.data.models;
 import com.dayo.careround.authservice.data.models.enums.AdminPermission;
 import com.dayo.careround.authservice.data.models.enums.UserRole;
 import com.dayo.careround.authservice.data.models.enums.UserStatus;
+import org.hibernate.annotations.DynamicUpdate;
 import jakarta.persistence.*;
 import lombok.Data;
 import java.time.Instant;
@@ -12,6 +13,7 @@ import java.util.UUID;
 
 @Data
 @Entity
+@DynamicUpdate // writes only what changed: never an old status back
 @Table(name = "auth_users", indexes = {
         @Index(name = "idx_auth_users_email", columnList = "email"),
         @Index(name = "idx_auth_users_phone", columnList = "phone_number")
