@@ -74,10 +74,11 @@ public class AuthMapper {
         return payload;
     }
 
-    public static Map<String, Object> toVerificationResentPayload(AuthUser user) {
+    public static Map<String, Object> toVerificationResentPayload(AuthUser user, String purpose) {
         Map<String, Object> payload = new HashMap<>();
         payload.put("userId", user.getId().toString());
         payload.put("email", user.getEmail());
+        payload.put("purpose", purpose); // ACTIVATION, or NEW_PASSWORD for an account that works already: another text
         return payload;
     }
 }

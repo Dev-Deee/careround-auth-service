@@ -31,6 +31,7 @@ public class SecurityConfig {
                                 "/.well-known/jwks.json",
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/refresh",
+                                "/api/v1/auth/unlock", // the refresh token and the password in the body are the proof
                                 "/api/v1/auth/activate-account",
                                 // The single-use EMAIL_CHANGE token in the emailed link is the proof (FR-13.6), like activation.
                                 "/api/v1/auth/confirm-email-change",

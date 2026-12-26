@@ -10,7 +10,7 @@ import com.dayo.careround.authservice.exception.InvalidWardAssignmentException;
 import com.dayo.careround.authservice.exception.UserNotFoundException;
 import com.dayo.careround.authservice.exception.WardNotFoundException;
 import com.dayo.careround.authservice.grpc.WardVerificationClient;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -38,25 +38,29 @@ public class WardAssignmentService {
 
     private final AuthUserRepository authUserRepository;
     private final WardVerificationClient wardVerificationClient;
+    private final TransactionTemplate transaction;
 
-    @Transactional
     public WardAssignmentResponse assignWard(UUID userId, UUID wardId, UUID changedBy) {
-        AuthUser user = authUserRepository.findById(userId)
-                .orElseThrow(() -> new UserNotFoundException("No user with that id"));
+        requireClinical(authUserRepository.findById(userId).orElseThrow(() -> new UserNotFoundException("No user with that id")));
+        if (!wardVerificationClient.wardExists(wardId)) { // before the lock: it may take seconds
+            throw new WardNotFoundException("No ward with that id");
+        }
+        return transaction.execute(tx -> {
+            AuthUser user = authUserRepository.findForUpdateById(userId).orElseThrow(() -> new UserNotFoundException("No user with that id"));
+            requireClinical(user);
+            UUID previous = user.getAssignedWardId();
+            user.setAssignedWardId(wardId);
+            authUserRepository.save(user);
+            // No audit table exists in auth-service; this line is the audit record.
+            log.info("AUDIT ward reassignment: userId={} role={} from={} to={} by={}", user.getId(), user.getRole(), previous, wardId, changedBy);
+            return new WardAssignmentResponse(user.getId(), user.getRole(), user.getEmail(), previous, wardId, WardAssignmentResponse.TOKEN_NOTE);
+        });
+    }
+
+    private static void requireClinical(AuthUser user) {
         if (!CLINICAL.contains(user.getRole())) {
             throw new InvalidWardAssignmentException("Only DOCTOR and NURSE accounts have a ward; this account is " + user.getRole());
         }
-        if (!wardVerificationClient.wardExists(wardId)) {
-            throw new WardNotFoundException("No ward with that id");
-        }
-
-        UUID previous = user.getAssignedWardId();
-        user.setAssignedWardId(wardId);
-        authUserRepository.save(user);
-        // No audit table exists in auth-service; this line is the audit record.
-        log.info("AUDIT ward reassignment: userId={} role={} from={} to={} by={}", user.getId(), user.getRole(), previous, wardId, changedBy);
-
-        return new WardAssignmentResponse(user.getId(), user.getRole(), user.getEmail(), previous, wardId, WardAssignmentResponse.TOKEN_NOTE);
     }
 
     /**

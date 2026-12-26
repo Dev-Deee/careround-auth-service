@@ -19,4 +19,9 @@ public interface VerificationTokenRepository extends JpaRepository<VerificationT
     @Modifying
     @Query("UPDATE VerificationToken v SET v.used = true WHERE v.userId = :userId AND v.purpose = :purpose AND v.used = false")
     void invalidateAllForUserAndPurpose(UUID userId, VerificationTokenPurpose purpose);
+
+    // 1 for whoever comes first, 0 for everyone after.
+    @Modifying
+    @Query("UPDATE VerificationToken v SET v.used = true WHERE v.id = :id AND v.used = false")
+    int useOnce(UUID id);
 }

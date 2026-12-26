@@ -1,5 +1,6 @@
 package com.dayo.careround.authservice.services;
 
+import com.dayo.careround.authservice.dto.request.UnlockRequest;
 import com.dayo.careround.authservice.utils.PhoneNumbers;
 import org.springframework.beans.factory.annotation.Value;
 import java.util.Optional;
@@ -28,6 +29,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -37,6 +39,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 @Slf4j
@@ -55,6 +58,9 @@ public class AuthService {
     private final LicenseVerificationClient licenseVerificationClient;
     private final WardVerificationClient wardVerificationClient;
     private final ObjectMapper objectMapper;
+    private final UnlockAttempts unlockAttempts;
+    private final SessionEnd sessionEnd;
+    private final TransactionTemplate transaction;
 
     @Value("${app.phone.default-country-code:234}")
     private String defaultCountryCode = "234";
@@ -78,16 +84,25 @@ public class AuthService {
             throw new InvalidCredentialsException();
         }
 
+        return transaction.execute(tx -> tokensFor(stillValid(user)));
+    }
+
+    // Checking a password takes time. Locked and read again before tokens are given out: the account may have been switched off, or
+    // got another password, in between.
+    private AuthUser stillValid(AuthUser checked) {
+        AuthUser now = authUserRepository.findForUpdateById(checked.getId()).orElseThrow(InvalidCredentialsException::new);
+        if (now.getStatus() != UserStatus.ACTIVE) throw new AccountNotActiveException();
+        if (!Objects.equals(now.getPasswordHash(), checked.getPasswordHash())) throw new InvalidCredentialsException();
+        return now;
+    }
+
+    private AuthResponse tokensFor(AuthUser user) {
         String accessToken = jwtService.generateAccessToken(
                 user.getId(), user.getRole().name(), user.getGrade(),
                 user.getAssignedWardId(), user.getPermissions());
-
         String rawRefreshToken = UUID.randomUUID().toString();
-        RefreshToken refreshToken = AuthMapper.toRefreshToken(
-                hashToken(rawRefreshToken), user.getId(), user.getRole().name(),
-                jwtProperties.getRefreshTokenExpiryMs());
-        refreshTokenRepository.save(refreshToken);
-
+        refreshTokenRepository.save(AuthMapper.toRefreshToken(
+                hashToken(rawRefreshToken), user.getId(), user.getRole().name(), jwtProperties.getRefreshTokenExpiryMs()));
         return AuthMapper.toAuthResponse(accessToken, rawRefreshToken, jwtProperties.getAccessTokenExpiryMs());
     }
 
@@ -107,23 +122,8 @@ public class AuthService {
     // REGISTER (admin-only)
     // ---------------------------------------------------------------
 
-    @Transactional
     public AuthUser register(RegisterRequest request, AuthUser creator) {
-
-        if (request.role() == UserRole.ADMIN) {
-            if (!creator.getPermissions().contains(AdminPermission.GRANT_PERMISSIONS)) {
-                throw new InsufficientPermissionException(
-                        "Only admins with GRANT_PERMISSIONS can create other admins");
-            }
-            if (!creator.getPermissions().containsAll(request.permissions())) {
-                throw new PrivilegeEscalationException("Cannot grant permissions you do not hold");
-            }
-        } else {
-            if (!creator.getPermissions().contains(AdminPermission.CREATE_USER)) {
-                throw new InsufficientPermissionException(
-                        "You do not have permission to create staff accounts");
-            }
-        }
+        requireMayCreate(creator, request);
 
         if (authUserRepository.existsByEmail(request.email())) {
             throw new UserAlreadyExistsException("Email already registered");
@@ -150,11 +150,29 @@ public class AuthService {
             throw new WardNotFoundException("No ward with that id");
         }
 
-        AuthUser newUser = AuthMapper.toAuthUser(request);
-        newUser.setPhoneNumber(phone);
-        authUserRepository.save(newUser);
-        issueRegistrationVerification(newUser, request);
-        return newUser;
+        return transaction.execute(tx -> {
+            // Locked and read again: a token goes on for a while after its account was switched off, an account made with it would stay.
+            requireMayCreate(authUserRepository.findForUpdateById(creator.getId()).orElseThrow(InvalidCredentialsException::new), request);
+            AuthUser newUser = AuthMapper.toAuthUser(request);
+            newUser.setPhoneNumber(phone);
+            authUserRepository.save(newUser);
+            issueRegistrationVerification(newUser, request);
+            return newUser;
+        });
+    }
+
+    private static void requireMayCreate(AuthUser creator, RegisterRequest request) {
+        if (creator.getStatus() != UserStatus.ACTIVE) throw new AccountNotActiveException();
+        if (request.role() == UserRole.ADMIN) {
+            if (!creator.getPermissions().contains(AdminPermission.GRANT_PERMISSIONS)) {
+                throw new InsufficientPermissionException("Only admins with GRANT_PERMISSIONS can create other admins");
+            }
+            if (!creator.getPermissions().containsAll(request.permissions())) {
+                throw new PrivilegeEscalationException("Cannot grant permissions you do not hold");
+            }
+        } else if (!creator.getPermissions().contains(AdminPermission.CREATE_USER)) {
+            throw new InsufficientPermissionException("You do not have permission to create staff accounts");
+        }
     }
 
     // ---------------------------------------------------------------
@@ -164,16 +182,32 @@ public class AuthService {
     @Transactional
     public void activateAccount(String rawToken, String newPassword) {
         VerificationToken vt = findUsableActivationToken(rawToken);
+        String hash = passwordEncoder.encode(newPassword);
 
-        AuthUser user = authUserRepository.findById(vt.getUserId())
+        AuthUser user = authUserRepository.findForUpdateById(vt.getUserId())
                 .orElseThrow(() -> new InvalidVerificationTokenException("Invalid or expired verification token"));
+        useOnce(vt);
+        // The same link chooses a first password and a new one. It never opens an account that was switched off.
+        boolean newPasswordOnly = user.getStatus() == UserStatus.ACTIVE;
+        if (!newPasswordOnly && user.getStatus() != UserStatus.PENDING_VERIFICATION) {
+            throw new InvalidVerificationTokenException("Invalid or expired verification token");
+        }
 
-        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        user.setPasswordHash(hash);
         user.setStatus(UserStatus.ACTIVE);
         authUserRepository.save(user);
 
-        vt.setUsed(true);
-        verificationTokenRepository.save(vt);
+        if (newPasswordOnly) { // whoever used the old password is out
+            refreshTokenRepository.deleteAllByUserId(user.getId());
+            sessionEnd.refuseIssuedUntilNow(user.getId());
+        }
+    }
+
+    // Decided by the database, after the person is locked: the same link twice at once, or one replaced meanwhile, works once at most.
+    private void useOnce(VerificationToken vt) {
+        if (verificationTokenRepository.useOnce(vt.getId()) != 1) {
+            throw new InvalidVerificationTokenException("Invalid or expired verification token");
+        }
     }
 
     // Used by the emailed link's set-password page: rejects unknown, used or expired tokens up front.
@@ -206,38 +240,83 @@ public class AuthService {
         }
 
         verificationTokenRepository.invalidateAllForUserAndPurpose(user.getId(), VerificationTokenPurpose.ACCOUNT_ACTIVATION);
-        issueResendVerification(user);
+        issueResendVerification(user, "ACTIVATION");
+    }
+
+    /** For someone who forgot their password: a link to choose a new one, asked for by an administrator. */
+    @Transactional
+    public void sendPasswordLink(UUID userId, UUID adminId) {
+        AuthUser user = authUserRepository.findForUpdateById(userId)
+                .orElseThrow(() -> new UserNotFoundException("No user with that id"));
+        if (user.getStatus() == UserStatus.PENDING_VERIFICATION) {
+            throw new InvalidStateException("This person has not chosen a password yet: send the invitation again instead");
+        }
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new InvalidStateException("This account is switched off. Switch it on first");
+        }
+        verificationTokenRepository.invalidateAllForUserAndPurpose(userId, VerificationTokenPurpose.ACCOUNT_ACTIVATION);
+        issueResendVerification(user, "NEW_PASSWORD");
+        log.info("AUDIT new-password link requested: userId={} by={}", userId, adminId);
     }
 
     // ---------------------------------------------------------------
     // REFRESH
     // ---------------------------------------------------------------
 
+    // A token works once, also when two requests bring it at the same time, and never again after the account was switched off.
+    @Transactional
     public AuthResponse refresh(RefreshRequest request) {
-        RefreshToken stored = refreshTokenRepository.findByTokenHash(hashToken(request.refreshToken()))
-                .orElseThrow(() -> new TokenException("Invalid refresh token"));
+        return renew(usableToken(request.refreshToken()));
+    }
 
+    private record Session(AuthUser user, RefreshToken token) {}
+
+    private Session usableToken(String rawToken) {
+        String hash = hashToken(rawToken);
+        AuthUser user = refreshTokenRepository.findUserIdByTokenHash(hash).flatMap(authUserRepository::findForUpdateById)
+                .orElseThrow(() -> new TokenException("Invalid refresh token"));
+        return new Session(user, requireUsable(rawToken, user));
+    }
+
+    private RefreshToken requireUsable(String rawToken, AuthUser user) {
+        RefreshToken stored = refreshTokenRepository.findByTokenHash(hashToken(rawToken)).orElseThrow(() -> new TokenException("Invalid refresh token"));
         if (stored.isRevoked()) throw new TokenException("Refresh token has been revoked");
         if (stored.getExpiresAt().isBefore(Instant.now())) throw new TokenException("Refresh token has expired");
+        if (user.getStatus() != UserStatus.ACTIVE) throw new TokenException("This account is switched off");
+        return stored;
+    }
 
-        stored.setRevoked(true);
-        stored.setRevokedAt(Instant.now());
-        refreshTokenRepository.save(stored);
+    private AuthResponse renew(Session session) {
+        session.token().setRevoked(true);
+        session.token().setRevokedAt(Instant.now());
+        refreshTokenRepository.save(session.token());
 
-        String newRawRefreshToken = UUID.randomUUID().toString();
-        RefreshToken newRefreshToken = AuthMapper.toRefreshToken(
-                hashToken(newRawRefreshToken), stored.getUserId(), stored.getUserRole(),
-                jwtProperties.getRefreshTokenExpiryMs());
-        refreshTokenRepository.save(newRefreshToken);
+        return tokensFor(session.user());
+    }
 
-        AuthUser user = authUserRepository.findById(stored.getUserId())
-                .orElseThrow(() -> new TokenException("User no longer exists"));
+    // ---------------------------------------------------------------
+    // UNLOCK
+    // ---------------------------------------------------------------
 
-        String newAccessToken = jwtService.generateAccessToken(
-                user.getId(), user.getRole().name(), user.getGrade(),
-                user.getAssignedWardId(), user.getPermissions());
-
-        return AuthMapper.toAuthResponse(newAccessToken, newRawRefreshToken, jwtProperties.getAccessTokenExpiryMs());
+    /**
+     * The refresh token of the locked session and the password. Without that token nobody can guess here at all; with it, thirty
+     * wrong passwords in 15 minutes stop this one person only (429). They can still log in as usual.
+     */
+    public AuthResponse unlock(UnlockRequest request) {
+        AuthUser user = refreshTokenRepository.findUserIdByTokenHash(hashToken(request.refreshToken())).flatMap(authUserRepository::findById)
+                .orElseThrow(() -> new TokenException("Invalid refresh token"));
+        requireUsable(request.refreshToken(), user);
+        // Counting and checking hold no lock and no transaction: Redis may be slow to say that it is away.
+        unlockAttempts.before(user.getId());
+        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+            throw new InvalidCredentialsException();
+        }
+        unlockAttempts.clear(user.getId());
+        return transaction.execute(tx -> {
+            Session session = usableToken(request.refreshToken());
+            stillValid(user);
+            return renew(session);
+        });
     }
 
     // ---------------------------------------------------------------
@@ -256,7 +335,7 @@ public class AuthService {
     // CHANGE PASSWORD
     // ---------------------------------------------------------------
 
-    @Transactional
+    /** Ends every session of the person, this one too: they log in with the new password. Links for a new password stop working. */
     public void changePassword(UUID userId, ChangePasswordRequest request) {
         AuthUser user = authUserRepository.findById(userId)
                 .orElseThrow(InvalidCredentialsException::new);
@@ -264,10 +343,15 @@ public class AuthService {
         if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
             throw new InvalidCredentialsException();
         }
-
-        user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
-        authUserRepository.save(user);
-        refreshTokenRepository.deleteAllByUserId(userId);
+        String hash = passwordEncoder.encode(request.newPassword());
+        transaction.executeWithoutResult(tx -> {
+            AuthUser locked = stillValid(user);
+            locked.setPasswordHash(hash);
+            authUserRepository.save(locked);
+            refreshTokenRepository.deleteAllByUserId(userId);
+            verificationTokenRepository.invalidateAllForUserAndPurpose(userId, VerificationTokenPurpose.ACCOUNT_ACTIVATION);
+            sessionEnd.refuseIssuedUntilNow(userId); // under the lock: it must not overwrite a switch-off that comes right after
+        });
     }
 
     // ---------------------------------------------------------------
@@ -276,8 +360,9 @@ public class AuthService {
 
     @Transactional
     public void changeEmail(UUID userId, ChangeEmailRequest request) {
-        AuthUser user = authUserRepository.findById(userId)
+        AuthUser user = authUserRepository.findForUpdateById(userId)
                 .orElseThrow(InvalidCredentialsException::new);
+        if (user.getStatus() != UserStatus.ACTIVE) throw new AccountNotActiveException();
 
         if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
             throw new InvalidCredentialsException();
@@ -290,7 +375,7 @@ public class AuthService {
 
         user.setPendingEmail(request.newEmail());
         authUserRepository.save(user);
-        issueEmailChangeVerification(user, request.newEmail());
+        issueEmailChangeVerification(user);
     }
 
     @Transactional
@@ -303,8 +388,10 @@ public class AuthService {
             throw new InvalidVerificationTokenException("Invalid or expired verification token");
         }
 
-        AuthUser user = authUserRepository.findById(vt.getUserId())
+        AuthUser user = authUserRepository.findForUpdateById(vt.getUserId())
+                .filter(u -> u.getStatus() == UserStatus.ACTIVE)
                 .orElseThrow(() -> new InvalidVerificationTokenException("Invalid or expired verification token"));
+        useOnce(vt);
 
         if (user.getPendingEmail() == null) {
             throw new InvalidStateException("No pending email change for this account");
@@ -314,12 +401,10 @@ public class AuthService {
         user.setPendingEmail(null);
         authUserRepository.save(user);
 
-        vt.setUsed(true);
-        verificationTokenRepository.save(vt);
         refreshTokenRepository.deleteAllByUserId(user.getId());
     }
 
-    private void issueEmailChangeVerification(AuthUser user, String newEmail) {
+    private void issueEmailChangeVerification(AuthUser user) {
         String rawToken = UUID.randomUUID().toString();
 
         VerificationToken vt = new VerificationToken();
@@ -329,8 +414,8 @@ public class AuthService {
         vt.setExpiresAt(Instant.now().plus(1, ChronoUnit.HOURS));
         verificationTokenRepository.save(vt);
 
-        log.info("EMAIL CHANGE CONFIRMATION LINK for {}: http://localhost:8081/api/v1/auth/confirm-email-change?token={}",
-                newEmail, rawToken);
+        // The link opens the account, so it is never logged. Nothing sends it yet: that comes with the real e-mail service.
+        log.info("Email change asked for: userId={}", user.getId());
     }
 
     // ---------------------------------------------------------------
@@ -339,7 +424,7 @@ public class AuthService {
 
     @Transactional
     public void cancelPendingAccount(UUID userId) {
-        AuthUser user = authUserRepository.findById(userId)
+        AuthUser user = authUserRepository.findForUpdateById(userId)
                 .orElseThrow(() -> new UserNotFoundException("No user with that id"));
 
         if (user.getStatus() != UserStatus.PENDING_VERIFICATION) {
@@ -374,12 +459,12 @@ public class AuthService {
                 serialize(AuthMapper.toUserRegisteredPayload(user, request))));
     }
 
-    private void issueResendVerification(AuthUser user) {
+    private void issueResendVerification(AuthUser user, String purpose) {
         createAndStashActivationToken(user, Duration.ofMinutes(30));
         outboxEventRepository.save(buildOutboxEvent(
                 "verification-resent-" + user.getId() + "-" + Instant.now().toEpochMilli(),
                 "user.verification_resent",
-                serialize(AuthMapper.toVerificationResentPayload(user))));
+                serialize(AuthMapper.toVerificationResentPayload(user, purpose))));
     }
 
     private void createAndStashActivationToken(AuthUser user, Duration expiry) {

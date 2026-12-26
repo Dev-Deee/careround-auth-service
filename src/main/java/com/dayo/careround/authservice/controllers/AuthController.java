@@ -1,5 +1,8 @@
 package com.dayo.careround.authservice.controllers;
 
+import com.dayo.careround.authservice.services.AccountService;
+import com.dayo.careround.authservice.dto.response.AccountSwitchResponse;
+import com.dayo.careround.authservice.dto.request.UnlockRequest;
 import com.dayo.careround.authservice.data.models.AuthUser;
 import com.dayo.careround.authservice.data.models.enums.OutboxStatus;
 import com.dayo.careround.authservice.data.repositories.AuthUserRepository;
@@ -37,6 +40,7 @@ import java.util.UUID;
 public class AuthController {
 
     private final AuthService authService;
+    private final AccountService accountService;
     private final AuthUserRepository authUserRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final OutboxRecoveryService outboxRecoveryService;
@@ -82,6 +86,13 @@ public class AuthController {
         return ResponseEntity.ok(authService.refresh(request));
     }
 
+    // Back into a locked session: its refresh token and the password of the same person. It has its own, larger limits,
+    // because a whole ward may share one address (gateway) and must be able to answer an emergency.
+    @PostMapping("/unlock")
+    public ResponseEntity<AuthResponse> unlock(@Valid @RequestBody UnlockRequest request) {
+        return ResponseEntity.ok(authService.unlock(request));
+    }
+
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(@RequestBody RefreshRequest request) {
         authService.logout(request.refreshToken());
@@ -109,6 +120,27 @@ public class AuthController {
         authService.confirmEmailChange(request.token());
         return ResponseEntity.noContent().build();
     }
+    // Every session ends at once. 409 with code STILL_IN_CHARGE and wardIds while the nurse holds charge.
+    @PostMapping("/admin/users/{userId}/deactivate")
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('PERM_DEACTIVATE_USER')")
+    public ResponseEntity<AccountSwitchResponse> switchOff(@PathVariable UUID userId, @AuthenticationPrincipal CareRoundPrincipal principal) {
+        return ResponseEntity.ok(accountService.switchOff(userId, principal.userId()));
+    }
+
+    @PostMapping("/admin/users/{userId}/reactivate")
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('PERM_DEACTIVATE_USER')")
+    public ResponseEntity<AccountSwitchResponse> switchOn(@PathVariable UUID userId, @AuthenticationPrincipal CareRoundPrincipal principal) {
+        return ResponseEntity.ok(accountService.switchOn(userId, principal.userId()));
+    }
+
+    // A link to choose a new password. The old one works until the link is used.
+    @PostMapping("/admin/users/{userId}/password-link")
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('PERM_RESET_PASSWORD')")
+    public ResponseEntity<Void> sendPasswordLink(@PathVariable UUID userId, @AuthenticationPrincipal CareRoundPrincipal principal) {
+        authService.sendPasswordLink(userId, principal.userId());
+        return ResponseEntity.noContent().build();
+    }
+
     // No payload in the response: it carries personal data (names, emails, licence numbers).
     @GetMapping("/admin/outbox/dead-letters")
     @PreAuthorize("hasRole('ADMIN') and hasAuthority('PERM_VIEW_AUDIT_LOGS')")

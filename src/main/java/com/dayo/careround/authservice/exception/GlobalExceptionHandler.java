@@ -80,6 +80,20 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
     }
 
+    @ExceptionHandler(TooManyAttemptsException.class)
+    public ResponseEntity<Map<String, Object>> handleTooManyAttempts(TooManyAttemptsException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).header("Retry-After", String.valueOf(ex.getRetryAfterSeconds()))
+                .body(buildResponse(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage()).getBody());
+    }
+
+    @ExceptionHandler(StillInChargeException.class)
+    public ResponseEntity<Map<String, Object>> handleStillInCharge(StillInChargeException ex) {
+        Map<String, Object> body = new java.util.LinkedHashMap<>(buildResponse(HttpStatus.CONFLICT, ex.getMessage()).getBody());
+        body.put("code", "STILL_IN_CHARGE");
+        body.put("wardIds", ex.getWardIds());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
     @ExceptionHandler(InvalidStateException.class)
     public ResponseEntity<Map<String, Object>> handleInvalidState(InvalidStateException ex) {
         return buildResponse(HttpStatus.CONFLICT, ex.getMessage());
