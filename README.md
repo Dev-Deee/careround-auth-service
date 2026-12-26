@@ -5,6 +5,11 @@ notification-service), DB `careround_auth_db`, Redis for activation tokens.
 
 - Issues RS256 access tokens (15 min) and refresh tokens (7 days). Claims: `sub` (user id), `role`, `grade`,
   `assignedWardId`, `permissions`, `jti`.
+- `POST /api/v1/auth/unlock` `{refreshToken, password}` goes back into a locked session of the same person and answers like login.
+  Its limits: 10 wrong passwords per person in 15 minutes (`app.unlock.wrong-passwords`, 429 with `Retry-After`), and per address at the gateway.
+- A refresh token works once. Redis `careround:session-end:{userId}` ends access tokens early: `off` (switched off) or a second, before which
+  they were issued. The gateway and realtime-service read it. With Redis away an access token works until it expires (15 minutes at most).
+- **gRPC:** `StaffAccountService.GetStaffAccount` (ward-service: role, ward and whether the account is active, no contact details).
 - Admins create staff accounts (`POST /api/v1/auth/admin/create-user`); the new user gets an activation email with a
   link to a set-password page (`GET /api/v1/auth/activate-account?token=…`, form POST to the same path).
 - `assignedWardId` is verified with ward-service (`WardExists`) when an account is created.
@@ -16,6 +21,9 @@ notification-service), DB `careround_auth_db`, Redis for activation tokens.
 | Endpoint | Permission | |
 |---|---|---|
 | `PUT /api/v1/auth/admin/users/{userId}/ward` body `{"wardId": "<ward publicId>"}` | `PERM_ASSIGN_WARD` | DOCTOR/NURSE only (else 400). Ward verified with ward-service: unknown 404, unreachable 503. Unknown user 404. Returns `userId, role, email, previousWardId, assignedWardId, note` |
+| `POST /api/v1/auth/admin/users/{userId}/deactivate` | ADMIN with `PERM_DEACTIVATE_USER` | Every session ends at once and the person is clocked out. 409 `code: STILL_IN_CHARGE` with `wardIds` until charge is handed on; 409 for yourself or someone only invited; ward-service away 503. Returns `{userId, status, sessionsEnded}` |
+| `POST /api/v1/auth/admin/users/{userId}/reactivate` | ADMIN with `PERM_DEACTIVATE_USER` | The old password works again |
+| `POST /api/v1/auth/admin/users/{userId}/password-link` | ADMIN with `PERM_RESET_PASSWORD` | A 30-minute link to choose a new password (event `user.verification_resent` with `purpose: NEW_PASSWORD`). Using it ends the person's other sessions |
 | `GET /api/v1/auth/admin/users/ward-problems` | `PERM_ASSIGN_WARD` | DOCTOR/NURSE accounts whose ward is `MISSING` or `UNKNOWN_WARD` (one `WardExists` per distinct ward id). Returns `{total, cap, items[]}`; at most **500** items |
 
 - **Tokens:** access tokens issued before a reassignment keep the old `assignedWardId` until they expire (at most
